@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nova Charm · JMISoftware</title>
+<style>
+  body { margin: 0; background: #120d24; color: #fff; font-family: sans-serif; text-align: center;
+         user-select: none; -webkit-user-select: none; }
+  canvas { width: min(100vw, 60vh); }
+  nav { display: flex; justify-content: center; gap: 6px; }
+  button { touch-action: none; font-size: 1.2rem; padding: 1rem .8rem; border: 0; border-radius: 12px;
+           background: #3a2d66; color: #fff; }
+</style>
+<canvas width="360" height="360"></canvas>
+<nav>
+  <button data-k="left">◀</button><button data-k="right">▶</button>
+  <button data-k="jump">Saltar</button><button data-k="charm">♥ Charm</button><button data-k="hit">Golpe</button>
+</nav>
+<p>Usá Charm para desarmar y después Golpe para noquear.</p>
+<script type="module" src="js/main.js"></script>
+</html>
