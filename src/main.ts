@@ -1,85 +1,168 @@
-import { createGame, step, Controls, LEVELS, T, GROUND } from './logic.js';
+import { createGame, step, Controls, Fx, LEVELS, T, GROUND } from './logic.js';
+import { drawEnemy } from './art.js';
 
-const ctx = document.querySelector('canvas')!.getContext('2d')!;
+const canvas = document.querySelector('canvas')!;
+const ctx = canvas.getContext('2d')!;
+canvas.width = canvas.height = 720;
 const controls: Controls = { left: false, right: false, jump: false, charm: false, hit: false };
 let game = createGame();
 
-const buttons = document.querySelectorAll<HTMLButtonElement>('[data-k]');
-for (let i = 0; i < buttons.length; i += 1) {
-  const button = buttons[i];
+const POSES = ['idle', 'wink', 'kiss', 'cast', 'lean', 'heart'] as const;
+const sprites = Object.fromEntries(POSES.map(name => {
+  const img = new Image();
+  img.src = `sprites/${name}.png`;
+  return [name, img];
+})) as Record<typeof POSES[number], HTMLImageElement>;
+
+let audio: AudioContext | null = null;
+function beep(from: number, to: number, dur: number, type: OscillatorType = 'square') {
+  if (!audio) return;
+  const osc = audio.createOscillator(), gain = audio.createGain(), t = audio.currentTime;
+  osc.type = type;
+  osc.frequency.setValueAtTime(from, t);
+  osc.frequency.exponentialRampToValueAtTime(to, t + dur);
+  gain.gain.setValueAtTime(0.08, t);
+  gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  osc.connect(gain).connect(audio.destination);
+  osc.start();
+  osc.stop(t + dur);
+}
+
+for (const button of document.querySelectorAll<HTMLButtonElement>('[data-k]')) {
   const key = button.dataset.k as keyof Controls;
-  button.addEventListener('pointerdown', (e: PointerEvent) => {
+  button.addEventListener('pointerdown', e => {
     e.preventDefault();
-    if (game.status !== 'play') game = createGame();
+    audio ??= new AudioContext();
+    if (game.status !== 'play') { game = createGame(); parts = []; }
     controls[key] = true;
   });
-  const pointerTypes = ['pointerup', 'pointercancel', 'pointerleave'];
-  for (let j = 0; j < pointerTypes.length; j += 1) {
-    const type = pointerTypes[j];
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave']) {
     button.addEventListener(type, () => { controls[key] = false; });
   }
 }
 
-const rect = (color: string, x: number, y: number, w: number, h: number) => {
-  ctx.fillStyle = color;
-  ctx.fillRect(x, y, w, h);
-};
-const circle = (color: string, x: number, y: number, r: number) => {
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fill();
-};
+interface Part { x: number; y: number; vx: number; vy: number; life: number; color: string; heart: boolean }
+let parts: Part[] = [];
+let shake = 0, freeze = 0, squash = 0, time = 0, run = 0;
 
-function draw() {
-  const camera = Math.max(0, game.x - 120);
-  rect('#2b2150', 0, 0, 360, 360);
+function burst(x: number, y: number, color: string, n: number, heart = false) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, v = 30 + Math.random() * 130;
+    parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 40, life: 0.4 + Math.random() * 0.4, color, heart });
+  }
+}
+function effect({ type, x, y }: Fx) {
+  if (type === 'charm') { burst(x, y, '#ff7ab8', 14, true); beep(500, 1200, 0.3, 'sine'); }
+  if (type === 'hit') { burst(x, y, '#ffd84d', 10); shake = 5; freeze = 0.06; beep(220, 70, 0.12); }
+  if (type === 'ko') { burst(x, y, '#ffffff', 24); shake = 10; freeze = 0.1; beep(300, 40, 0.3, 'sawtooth'); }
+  if (type === 'hurt') { burst(x, y, '#ff4d6d', 12); shake = 8; beep(160, 60, 0.25, 'sawtooth'); }
+  if (type === 'jump') beep(250, 600, 0.12);
+  if (type === 'land') { burst(x, y, '#b9aee0', 6); squash = 0.15; }
+}
+
+function drawNova() {
+  const moving = controls.left !== controls.right && game.grounded;
+  let img = sprites.idle;
+  if (game.status === 'won') img = sprites.heart;
+  else if (game.charm > 0) img = game.charm > 0.33 ? sprites.kiss : sprites.cast;
+  else if (game.punch > 0.1) img = sprites.cast;
+  else if (!game.grounded) img = game.vy < 0 ? sprites.wink : sprites.lean;
+  else if (game.cooldown > 1.2) img = sprites.wink;
+  if (!img.complete || !img.naturalWidth) return;
+  if (game.safe > 0 && Math.floor(game.safe * 12) % 2) return;
+
+  const h = img.naturalHeight * 110 / 270, w = img.naturalWidth * 110 / 270;
+  const bob = moving ? -Math.abs(Math.sin(run)) * 5 : 0;
+  const breathe = Math.sin(time * 2.5) * 0.008;
+  const stretch = game.grounded ? 1 + breathe - squash : 1.05;
   ctx.save();
-  ctx.translate(-camera, 0);
-  [...LEVELS[game.level]].forEach((c, i) => {
-    if (c !== '.') rect('#5a4a8a', i * T, GROUND, T, 80);
-    if (c === 'B') rect('#8a72c4', i * T, GROUND - T, T - 2, T);
-  });
-  rect('#ffd84d', LEVELS[game.level].length * T - 30, GROUND - 80, 8, 80);
-
-  for (const e of game.enemies) {
-    if (e.ko) { rect('#777', e.x - 18, GROUND - 10, 36, 10); continue; }
-    rect('#c94f4f', e.x - 10, GROUND - 30, 20, 30);
-    circle('#e8b796', e.x, GROUND - 38, 9);
-    if (e.stun > 0) { ctx.fillStyle = '#ff7ab8'; ctx.fillText('♥', e.x - 6, GROUND - 54); }
-    else rect('#ddd', e.x + e.dir * 12 - 2, GROUND - 40, 4, 28);
-  }
-
-  const { x, y, face } = game;
-  if (game.safe <= 0 || Math.floor(game.safe * 10) % 2) {
-    rect('#ff5fa2', x - 12 - face * 4, y - 46, 16, 22);
-    circle('#ff5fa2', x, y - 40, 12);
-    circle('#ffd9bd', x + face * 2, y - 38, 9);
-    rect('#222', x + face * 5, y - 41, 3, game.charm > 0 ? 1 : 4);
-    rect('#3ad1c4', x - 9, y - 29, 18, 17);
-    rect('#222', x - 8, y - 12, 6, 12);
-    rect('#222', x + 2, y - 12, 6, 12);
-    if (game.punch > 0.15) rect('#ffd9bd', x + (face > 0 ? 9 : -25), y - 26, 16, 6);
-  }
-  if (game.charm > 0) {
-    ctx.fillStyle = '#ff7ab8';
-    for (const d of [35, 65, 95]) ctx.fillText('♥', x + face * d - 6, y - 30 - d / 8);
-  }
+  ctx.translate(game.x, game.y + bob);
+  ctx.scale(game.face, 1);
+  ctx.rotate(moving ? 0.07 + Math.sin(run) * 0.03 : 0);
+  if (game.punch > 0.15) ctx.translate(10, 0);
+  ctx.scale(2 - stretch, stretch);
+  ctx.drawImage(img, -w / 2, -h, w, h);
   ctx.restore();
+}
 
-  ctx.fillStyle = '#fff';
-  ctx.fillText(`Nivel ${game.level + 1}  Vidas ${game.lives}  ${game.cooldown > 0 ? '' : 'Charm listo'}`, 10, 24);
-  if (game.status !== 'play') {
-    ctx.fillText(game.status === 'won' ? '¡Ganaste!' : 'Fin del juego', 130, 140);
-    ctx.fillText('Tocá un botón para reiniciar', 70, 170);
+function city(camera: number, speed: number, color: string, base: number) {
+  ctx.fillStyle = color;
+  const off = camera * speed;
+  for (let i = Math.floor(off / 60) - 1; i < off / 60 + 7; i++) {
+    const h = base + (((i * 47) % 90) + 90) % 90;
+    ctx.fillRect(i * 60 - off, GROUND - h, 52, h + 80);
   }
 }
 
-ctx.font = '18px sans-serif';
+function draw() {
+  const camera = Math.max(0, game.x - 120);
+  ctx.setTransform(2, 0, 0, 2, 0, 0);
+  ctx.fillStyle = '#1b1440';
+  ctx.fillRect(0, 0, 360, 360);
+  ctx.fillStyle = '#f5e9c8';
+  ctx.beginPath();
+  ctx.arc(290, 60, 24, 0, Math.PI * 2);
+  ctx.fill();
+  city(camera, 0.2, '#2a2058', 70);
+  city(camera, 0.5, '#3a2b70', 20);
+  ctx.translate(-camera + (Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+  ctx.font = '16px sans-serif';
+  const level = LEVELS[game.level];
+  [...level].forEach((c, i) => {
+    if (c === '.') return;
+    const y = c === 'B' ? GROUND - T : GROUND;
+    ctx.fillStyle = '#4b3d80';
+    ctx.fillRect(i * T, y, T, 370 - y);
+    ctx.fillStyle = '#9d86e0';
+    ctx.fillRect(i * T, y, T, 5);
+    ctx.fillStyle = '#3a2d66';
+    ctx.fillRect(i * T + 8, y + 16, 24, 4);
+  });
+  ctx.fillStyle = '#ffd84d';
+  ctx.fillRect(level.length * T - 30, GROUND - 100, 6, 100);
+
+  for (const e of game.enemies) drawEnemy(ctx, e, GROUND, time);
+  drawNova();
+  for (const p of parts) {
+    ctx.globalAlpha = Math.max(0, Math.min(1, p.life * 2));
+    ctx.fillStyle = p.color;
+    if (p.heart) ctx.fillText('♥', p.x, p.y);
+    else ctx.fillRect(p.x, p.y, 4, 4);
+  }
+  ctx.globalAlpha = 1;
+
+  ctx.setTransform(2, 0, 0, 2, 0, 0);
+  ctx.fillStyle = '#fff';
+  ctx.font = '16px sans-serif';
+  ctx.fillText(`Nivel ${game.level + 1}  Vidas ${'♥'.repeat(Math.max(0, game.lives))}`, 10, 24);
+  ctx.fillStyle = '#ff7ab8';
+  ctx.fillRect(10, 34, 80 * (1 - Math.max(0, game.cooldown) / 2), 6);
+  if (game.status !== 'play') {
+    ctx.fillStyle = '#000b';
+    ctx.fillRect(0, 100, 360, 90);
+    ctx.fillStyle = '#fff';
+    ctx.textAlign = 'center';
+    ctx.fillText(game.status === 'won' ? '¡Ganaste!' : 'Fin del juego', 180, 135);
+    ctx.fillText('Tocá un botón para reiniciar', 180, 165);
+    ctx.textAlign = 'left';
+  }
+}
+
 let last = performance.now();
 function frame(now: number) {
-  step(game, controls, Math.min((now - last) / 1000, 1 / 30));
+  const dt = Math.min((now - last) / 1000, 1 / 30);
   last = now;
+  if (freeze > 0) freeze -= dt;
+  else {
+    time += dt;
+    run += dt * 11;
+    step(game, controls, dt);
+    game.events.splice(0).forEach(effect);
+    for (const p of parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 220 * dt; p.life -= dt; }
+    parts = parts.filter(p => p.life > 0);
+    squash = Math.max(0, squash - dt);
+  }
+  shake = Math.max(0, shake - dt * 30);
   draw();
   requestAnimationFrame(frame);
 }

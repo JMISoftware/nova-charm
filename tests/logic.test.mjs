@@ -27,3 +27,12 @@ test('el salto despega del suelo', () => {
   step(g, { ...nada, jump: true }, 0.02);
   assert.ok(g.y < GROUND);
 });
+
+test('el nivel final exige vencer al jefe', () => {
+  const g = createGame();
+  g.level = 2;
+  g.enemies = [{ x: 0, dir: 1, stun: 0, ko: false, kind: 'boss', hp: 6, flash: 0 }];
+  g.x = 100000;
+  step(g, nada, 0);
+  assert.equal(g.status, 'play');
+});
