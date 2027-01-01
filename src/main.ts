@@ -4,14 +4,18 @@ const ctx = document.querySelector('canvas')!.getContext('2d')!;
 const controls: Controls = { left: false, right: false, jump: false, charm: false, hit: false };
 let game = createGame();
 
-for (const button of document.querySelectorAll<HTMLButtonElement>('[data-k]')) {
+const buttons = document.querySelectorAll<HTMLButtonElement>('[data-k]');
+for (let i = 0; i < buttons.length; i += 1) {
+  const button = buttons[i];
   const key = button.dataset.k as keyof Controls;
-  button.addEventListener('pointerdown', e => {
+  button.addEventListener('pointerdown', (e: PointerEvent) => {
     e.preventDefault();
     if (game.status !== 'play') game = createGame();
     controls[key] = true;
   });
-  for (const type of ['pointerup', 'pointercancel', 'pointerleave']) {
+  const pointerTypes = ['pointerup', 'pointercancel', 'pointerleave'];
+  for (let j = 0; j < pointerTypes.length; j += 1) {
+    const type = pointerTypes[j];
     button.addEventListener(type, () => { controls[key] = false; });
   }
 }
